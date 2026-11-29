@@ -1,11 +1,14 @@
 #include "platform/host.hpp"
 
+#include "platform/crt.hpp"
 #include "platform/dosfile.hpp"
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstdio>
 
@@ -64,7 +67,10 @@ void front_to_argb(const ega::Ega& ega, uint32_t* dst, int pitch_px) {
 
 }  // namespace
 
+Host::Host(ega::Ega& ega) : ega_(ega) {}
+
 Host::~Host() {
+    crt_.reset();
     if (texture_) SDL_DestroyTexture(texture_);
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
@@ -76,31 +82,75 @@ bool Host::open(const char* title, int scale) {
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return false;
     }
-    // EGA's 350 lines filled a 4:3 monitor: present 640x350 in a 640x480 logical area.
-    if (!SDL_CreateWindowAndRenderer(title, 640 * scale, 480 * scale, SDL_WINDOW_RESIZABLE,
-                                     &window_, &renderer_)) {
-        std::fprintf(stderr, "SDL_CreateWindowAndRenderer: %s\n", SDL_GetError());
+    // EGA's 350 lines filled a 4:3 monitor: the 640x350 picture is shown at 4:3. High pixel
+    // density: on a scaled desktop, draw into real screen pixels (the CRT filter needs them).
+    window_ = SDL_CreateWindow(title, 640 * scale, 480 * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (window_) {
+        // SDL's GPU renderer on Vulkan runs the CRT filter's shader; without Vulkan, SDL's usual
+        // renderer (no filter). $SDL_RENDER_DRIVER still chooses, if set.
+        if (!std::getenv("SDL_RENDER_DRIVER")) {
+            SDL_SetHint(SDL_HINT_GPU_DRIVER, "vulkan");
+            renderer_ = SDL_CreateRenderer(window_, SDL_GPU_RENDERER);
+        }
+        if (!renderer_) renderer_ = SDL_CreateRenderer(window_, nullptr);
+    }
+    if (!window_ || !renderer_) {
+        std::fprintf(stderr, "SDL_CreateWindow/Renderer: %s\n", SDL_GetError());
         return false;
     }
     SDL_SetRenderVSync(renderer_, 1);
-    SDL_SetRenderLogicalPresentation(renderer_, 640, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                  ega::kWidth, ega::kHeight);
     if (!texture_) {
         std::fprintf(stderr, "SDL_CreateTexture: %s\n", SDL_GetError());
         return false;
     }
-    SDL_SetTextureScaleMode(texture_, SDL_SCALEMODE_PIXELART);
+    crt_ = std::make_unique<CrtFilter>();
+    if (!crt_->init(renderer_)) crt_.reset();
     return true;
 }
 
 void Host::toggle_fullscreen() {
     if (!window_) return;
     bool full = (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
-    // Borderless desktop fullscreen; the 4:3 letterboxing keeps the picture's proportions.
+    // Borderless desktop fullscreen; the picture keeps its 4:3 proportions.
     if (!SDL_SetWindowFullscreen(window_, !full))
         std::fprintf(stderr, "SDL_SetWindowFullscreen: %s\n", SDL_GetError());
     present();
+}
+
+bool Host::crt_available() const { return crt_ && crt_->available(); }
+
+void Host::set_crt(bool on) {
+    crt_on_ = on;
+    present();
+}
+
+void Host::draw(int w, int h) {
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+    SDL_RenderClear(renderer_);
+    // 4:3, centred. With the CRT filter on, a whole number of screen rows per picture line, as
+    // its shader expects; where that gives too few rows for it, the usual picture.
+    float pw = std::floor(std::min(float(w), h * 4.0f / 3.0f)), ph = std::floor(pw * 3 / 4);
+    bool filter = false;
+    if (crt_on_ && crt_available()) {
+        int k = std::min(h, w * 3 / 4) / ega::kHeight;
+        if (CrtFilter::preset_for(k)) {
+            ph = float(k * ega::kHeight);
+            pw = std::round(ph * 4 / 3);
+            filter = true;
+        }
+    }
+    SDL_FRect dst{std::floor((w - pw) / 2), std::floor((h - ph) / 2), pw, ph};
+    if (filter) {
+        // The shader samples the picture itself; pixel-art scaling is for the plain picture.
+        SDL_SetTextureScaleMode(texture_, SDL_SCALEMODE_NEAREST);
+        filter = crt_->begin(renderer_, ega::kWidth, ega::kHeight, dst);
+    } else {
+        SDL_SetTextureScaleMode(texture_, SDL_SCALEMODE_PIXELART);
+    }
+    SDL_RenderTexture(renderer_, texture_, nullptr, &dst);
+    if (filter) crt_->end(renderer_);
 }
 
 void Host::present() {
@@ -111,11 +161,30 @@ void Host::present() {
         front_to_argb(ega_, static_cast<uint32_t*>(pixels), pitch / 4);
         SDL_UnlockTexture(texture_);
     }
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-    SDL_RenderClear(renderer_);
-    SDL_RenderTexture(renderer_, texture_, nullptr, nullptr);
+    int w = 0, h = 0;
+    SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
+    draw(w, h);
     SDL_RenderPresent(renderer_);
     last_present_ = SDL_GetTicks();
+}
+
+void Host::save_screen_shots(const std::filesystem::path& base) {
+    static const struct { const char* name; int w, h; } kScreens[] = {
+        {"1080p", 1920, 1080}, {"1440p", 2560, 1440}, {"4k", 3840, 2160}};
+    for (const auto& sc : kScreens) {
+        SDL_Texture* target = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, sc.w, sc.h);
+        if (!target) continue;
+        SDL_SetRenderTarget(renderer_, target);
+        draw(sc.w, sc.h);
+        if (SDL_Surface* s = SDL_RenderReadPixels(renderer_, nullptr)) {
+            std::filesystem::path out = base;
+            out += std::string("-") + sc.name + ".bmp";
+            SDL_SaveBMP(s, dos::path_utf8(out).c_str());
+            SDL_DestroySurface(s);
+        }
+        SDL_SetRenderTarget(renderer_, nullptr);
+        SDL_DestroyTexture(target);
+    }
 }
 
 void Host::pump(int wait_ms) {
@@ -127,6 +196,8 @@ void Host::pump(int wait_ms) {
         if (ev.type == SDL_EVENT_KEY_DOWN) {
             if (ev.key.key == SDLK_F11) {  // F11: fullscreen on/off; not passed to the game
                 if (!ev.key.repeat) toggle_fullscreen();
+            } else if (ev.key.key == SDLK_F9 && (ev.key.mod & SDL_KMOD_CTRL)) {  // Ctrl+F9: CRT filter
+                if (!ev.key.repeat) set_crt(!crt_on_);
             } else if (uint16_t code = bios_code(ev.key)) {
                 push_key(code);
             }
@@ -151,8 +222,12 @@ void Host::sleep_ms(int ms) {
 void Host::snapshot() {
     if (!scripted_ || shot_dir_.empty()) return;
     char name[32];
-    std::snprintf(name, sizeof name, "wait_%03d.bmp", shot_count_++);
-    save_screenshot(ega_, shot_dir_ / name);
+    std::snprintf(name, sizeof name, "wait_%03d", shot_count_++);
+    save_screenshot(ega_, shot_dir_ / (std::string(name) + ".bmp"));
+    if (!headless_ && renderer_ && std::getenv("CONFLICT_CRT_SHOTS")) {
+        present();  // the texture holds the current picture
+        save_screen_shots(shot_dir_ / name);
+    }
 }
 
 uint16_t Host::get_key() {

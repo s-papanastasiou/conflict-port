@@ -15,7 +15,8 @@ namespace conflict {
 namespace {
 
 constexpr uint16_t kKeyEnter = 0x1c0d, kKeyEsc = 0x011b, kKeyUp = 0x4800, kKeyDown = 0x5000,
-                   kKeyHome = 0x4700, kKeyEnd = 0x4f00;
+                   kKeyHome = 0x4700, kKeyEnd = 0x4f00, kKeySpace = 0x3920,
+                   kKeyLeft = 0x4b00, kKeyRight = 0x4d00;
 constexpr int kWhite = 15, kBlack = 0, kGrey = 7, kDarkBlue = 1;
 
 // The launcher draws with private copies of the game's fonts: small fonts at 0x0000 (etech) and
@@ -123,6 +124,7 @@ std::optional<MapStyle> run_launcher(Host& host, ega::Ega& screen, const Assets&
                                                         : decode_map(assets.maps[0]);
     std::vector<uint8_t> redrawn = decode_map(redrawn_maps::map(0));
     int choice = initial == MapStyle::Redrawn ? 1 : 0;
+    int row = choice;  // cursor: 0, 1 the maps, 2 the CRT filter tick
 
     screen.set_mode();
     s.fill(0, ega::kWidth - 1, 0, ega::kHeight - 1, kGrey);
@@ -131,38 +133,66 @@ std::optional<MapStyle> run_launcher(Host& host, ega::Ega& screen, const Assets&
     s.text_large_centre(320, 18, "CONFLICT", kBlack);
     s.text_centre(320, 42, "The Middle East Political Simulator", kBlack);
     // Choice
-    s.panel(40, 92, 259, 250);
-    s.text_centre(150, 100, "Maps:", kBlack);
-    s.fill(150 - s.width("Maps:") / 2, 150 + s.width("Maps:") / 2, 109, 109, kBlack);
+    s.panel(40, 84, 259, 238);
+    s.text_centre(150, 92, "Maps:", kBlack);
+    s.fill(150 - s.width("Maps:") / 2, 150 + s.width("Maps:") / 2, 101, 101, kBlack);
+    // CRT filter
+    s.panel(40, 256, 599, 280);
     // Help line
-    s.panel(40, 290, 599, 318);
-    s.text_centre(320, 300, "Arrow keys: choose      Enter: start      Esc: quit", kBlack);
+    s.panel(40, 298, 599, 326);
+    s.text_centre(320, 308, "Arrows: choose    Space: tick    Enter: start    Esc: quit", kBlack);
     // Preview frame
-    s.panel(290, 92, 599, 250);
+    s.panel(290, 84, 599, 238);
 
     for (;;) {
         const char* names[2] = {"Original", "Redrawn"};
-        s.fill(48, 252, 118, 240, kWhite);
+        s.fill(44, 255, 108, 236, kWhite);
         for (int i = 0; i < 2; ++i) {
-            int y = 124 + i * 28;
-            s.text(70, y, names[i], kBlack);
+            int y = 116 + i * 28;
+            int fg = row == i ? kWhite : kBlack;
+            if (row == i) s.fill(62, 240, y - 3, y + 10, kDarkBlue);
+            s.text(70, y, names[i], fg);
             s.small(Fonts::kExtra);  // checkbox glyphs, as in the game's menus
-            s.text(220, y, i == choice ? "23" : "01", kBlack);
+            s.text(220, y, i == choice ? "23" : "01", fg);
             s.small(Fonts::kEtech);
         }
         const char* about[2][3] = {{"The maps as drawn", "in 1990.", ""},
                                    {"New maps with real", "coastlines, borders", "and city names."}};
-        for (int l = 0; l < 3; ++l) s.text(60, 190 + l * 14, about[choice][l], kDarkBlue);
+        for (int l = 0; l < 3; ++l) s.text(60, 178 + l * 14, about[choice][l], kDarkBlue);
         // preview: the main map, half size, centred in its panel
         const auto& px = choice == 1 ? redrawn : original;
-        s.map_half(px, 8, 7, 509, 307, 320, 96);
-        s.fill(296, 593, 249, 250, kWhite);
+        s.map_half(px, 8, 7, 509, 307, 320, 88);
+        s.fill(296, 593, 237, 238, kWhite);
+        // CRT filter tick: a box, ticked when on
+        {
+            int y = 263, fg = row == 2 ? kWhite : kBlack;
+            s.fill(44, 595, 258, 278, kWhite);
+            if (row == 2) s.fill(62, 578, y - 3, y + 10, kDarkBlue);
+            s.text(70, y, "CRT filter", fg);
+            s.text(220, y, host.crt_available() ? "F11: full screen, 1080p or more" : "needs Vulkan: not available",
+                   row == 2 ? kWhite : kDarkBlue);
+            int bx = 552, by = y - 1;  // box 13x12
+            s.fill(bx, bx + 12, by, by + 11, kWhite);
+            s.fill(bx, bx + 12, by, by, kBlack);
+            s.fill(bx, bx + 12, by + 11, by + 11, kBlack);
+            s.fill(bx, bx, by, by + 11, kBlack);
+            s.fill(bx + 12, bx + 12, by, by + 11, kBlack);
+            if (host.crt()) {  // tick: short stroke down-right, long stroke up-right
+                for (int i = 0; i < 3; ++i) s.fill(bx + 3 + i, bx + 4 + i, by + 5 + i, by + 5 + i, kBlack);
+                for (int i = 0; i < 6; ++i) s.fill(bx + 5 + i, bx + 6 + i, by + 7 - i, by + 7 - i, kBlack);
+            }
+        }
 
         uint16_t key = host.get_key();
         if (key == kKeyEnter) return choice == 1 ? MapStyle::Redrawn : MapStyle::Original;
         if (key == kKeyEsc) return std::nullopt;
-        if (key == kKeyUp || key == kKeyHome) choice = 0;
-        if (key == kKeyDown || key == kKeyEnd) choice = 1;
+        if (key == kKeyUp && row > 0) --row;
+        if (key == kKeyDown && row < 2) ++row;
+        if (key == kKeyHome) row = 0;
+        if (key == kKeyEnd) row = 2;
+        if (row < 2) choice = row;
+        if (row == 2 && host.crt_available() && (key == kKeySpace || key == kKeyLeft || key == kKeyRight))
+            host.set_crt(!host.crt());
     }
 }
 

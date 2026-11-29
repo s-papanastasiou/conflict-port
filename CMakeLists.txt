@@ -39,12 +39,31 @@ add_custom_command(
   COMMENT "Embedding the redrawn maps"
   VERBATIM)
 
+# The CRT filter's shader (shaders/, MIT): compiled to SPIR-V with glslang (Fedora: glslang;
+# Ubuntu: glslang-tools) and built into the program.
+find_program(GLSLANG NAMES glslangValidator glslang REQUIRED)
+add_custom_command(
+  OUTPUT ${CMAKE_BINARY_DIR}/crt-hyllian.spv
+  COMMAND ${GLSLANG} -V ${CMAKE_SOURCE_DIR}/shaders/crt-hyllian.frag -o ${CMAKE_BINARY_DIR}/crt-hyllian.spv
+  DEPENDS ${CMAKE_SOURCE_DIR}/shaders/crt-hyllian.frag
+  COMMENT "Compiling the CRT shader"
+  VERBATIM)
+add_custom_command(
+  OUTPUT ${CMAKE_BINARY_DIR}/crt_shader.cpp
+  COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_BINARY_DIR}/crt-hyllian.spv -DOUT=${CMAKE_BINARY_DIR}/crt_shader.cpp
+          -DNAME=crt_hyllian_spv -P ${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake
+  DEPENDS ${CMAKE_BINARY_DIR}/crt-hyllian.spv ${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake
+  COMMENT "Embedding the CRT shader"
+  VERBATIM)
+
 add_library(conflict_platform STATIC
   src/platform/ega.cpp
   src/platform/dosfile.cpp
   src/platform/assets.cpp
   src/platform/host.cpp
   src/platform/launcher.cpp
+  src/platform/crt.cpp
+  ${CMAKE_BINARY_DIR}/crt_shader.cpp
   ${CMAKE_BINARY_DIR}/redrawn_maps.cpp)
 target_include_directories(conflict_platform PUBLIC src)
 target_link_libraries(conflict_platform PUBLIC SDL3::SDL3)

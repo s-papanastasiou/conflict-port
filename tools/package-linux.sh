@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build a Linux version that runs on most distributions and pack it as
 # dist/conflict-linux-x86_64.tar.gz:
-#   conflict-port/conflict-port (the program), libSDL3.so.0, HOW-TO-PLAY.txt
+#   conflict-port/conflict-port (the program), libSDL3.so.0, HOW-TO-PLAY.txt, LICENSE-shaders.txt
 # (not named "conflict": that is the folder the original game files go in)
 # It is built in an Ubuntu 22.04 container (glibc 2.35), so it runs on Ubuntu 22.04+, Debian 12+,
 # Linux Mint 21+, Fedora 36+, Arch and others of that age or newer. SDL3 is built from source and
@@ -21,7 +21,7 @@ mkdir -p dist/conflict-port-linux
 "$ENGINE" run --rm -v "$PWD:/src:ro,Z" -v "$PWD/dist/conflict-port-linux:/out:Z" ubuntu:22.04 bash -euc "
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends g++-12 ninja-build pkg-config curl ca-certificates \
+apt-get install -y -qq --no-install-recommends g++-12 ninja-build pkg-config curl ca-certificates glslang-tools \
   libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
   libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev libdrm-dev \
   libgbm-dev libdecor-0-dev libudev-dev libdbus-1-dev libpulse-dev libasound2-dev >/dev/null
@@ -41,6 +41,7 @@ cp /tmp/build/conflict /out/conflict-port
 cp -L /opt/sdl3/lib/libSDL3.so.0 /out/
 strip /out/conflict-port /out/libSDL3.so.0
 "
+cp shaders/LICENSE-shaders.txt dist/conflict-port-linux/
 
 cat > dist/conflict-port-linux/HOW-TO-PLAY.txt <<'EOF'
 CONFLICT: Middle East Political Simulator - Linux version of the port
@@ -65,16 +66,20 @@ The folders must end up like this:
     conflict-port       (the program)
     libSDL3.so.0
     HOW-TO-PLAY.txt
+    LICENSE-shaders.txt
     conflict/
       Conflict.exe
       ISRAEL.MP
       ... (the other game files)
 
 First a launcher asks which maps to use: the original 1990 maps (the default)
-or new redrawn ones. Arrow keys to choose, Enter to start.
+or new redrawn ones. Arrow keys to choose, Enter to start. The CRT filter
+tick (Space) shows the game as on an EGA monitor of the time; it needs Vulkan
+and works in full screen (F11) on a 1080p screen or larger.
 
 Keys: arrows / Home / End to choose, Enter to confirm, Shift-B briefing,
-Shift-S save (at the newspaper), Shift-E quit, F11 full screen.
+Shift-S save (at the newspaper), Shift-E quit, F11 full screen,
+Ctrl+F9 CRT filter.
 
 The game's manual is on the same Internet Archive page:
 https://archive.org/details/conflict_201509 (ConflictManual.pdf)
@@ -86,6 +91,7 @@ Source code, details and the list of fixed bugs:
 https://github.com/s-papanastasiou/conflict-port
 
 libSDL3.so.0 is the SDL library (https://libsdl.org), zlib licence.
+The CRT filter is DOSBox Staging's CRT shader, MIT licence (LICENSE-shaders.txt).
 EOF
 
 mv dist/conflict-port-linux dist/conflict-port-linux.tmp

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,12 +19,14 @@ struct SDL_Texture;
 
 namespace conflict {
 
+class CrtFilter;
+
 // Thrown out of input calls when the window is closed, so the game loop can unwind.
 struct QuitRequested {};
 
 class Host {
 public:
-    explicit Host(ega::Ega& ega) : ega_(ega) {}
+    explicit Host(ega::Ega& ega);
     ~Host();
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -32,6 +35,11 @@ public:
     // F11 switches between window and fullscreen at any time.
     void toggle_fullscreen();
     void present();
+    // Port option: the CRT filter (crt.hpp); Ctrl+F9 switches it at any time. It needs Vulkan
+    // (crt_available()) and at least 3 screen rows per picture line, e.g. fullscreen at 1080p.
+    void set_crt(bool on);
+    bool crt() const { return crt_on_; }
+    bool crt_available() const;
 
     // int86(0x16) AH=0 — wait for a key, return scan << 8 | ascii (1000:0444 get_key).
     uint16_t get_key();
@@ -62,12 +70,18 @@ public:
 
 private:
     void pump(int wait_ms);
+    // Draw the picture into the current render target (w x h pixels).
+    void draw(int w, int h);
+    // $CONFLICT_CRT_SHOTS: also save the picture as on 1080p, 1440p and 4K screens.
+    void save_screen_shots(const std::filesystem::path& base);
     void push_key(uint16_t code) { keys_.push_back(code); }
 
     ega::Ega& ega_;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     SDL_Texture* texture_ = nullptr;
+    std::unique_ptr<CrtFilter> crt_;
+    bool crt_on_ = false;
     std::deque<uint16_t> keys_;
     uint64_t last_present_ = 0;
     std::vector<uint16_t> script_;

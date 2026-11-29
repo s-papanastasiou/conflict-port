@@ -1,7 +1,8 @@
 # Conflict: Middle East Political Simulator — C++ port
 
 A C++ port of the 1990 MS-DOS game: a readable reimplementation derived by
-disassembly/decompilation, using SDL3 for graphics and input. It runs on **Windows** and **Linux**,
+disassembly/decompilation, using SDL3 for graphics and input, with optional
+[redrawn maps](#redrawn-maps) and a [CRT filter](#crt-filter). It runs on **Windows** and **Linux**,
 with ready-made downloads for both on the
 [Releases page](https://github.com/s-papanastasiou/conflict-port/releases/latest).
 
@@ -46,13 +47,14 @@ it). `HOW-TO-PLAY.txt` in the folder repeats these steps.
 ### Building it yourself
 You need a terminal. Copy each command into the terminal and press Enter.
 
-**1. Install the tools to build the game** (a C++ compiler, CMake, SDL3 and unzip):
+**1. Install the tools to build the game** (a C++ compiler, CMake, SDL3, glslang for the CRT
+filter's shader, and unzip):
 
 | Distribution | Command |
 |---|---|
-| Fedora | `sudo dnf install gcc-c++ cmake SDL3-devel unzip curl git` |
-| Ubuntu 25.04+ / Debian 13+ | `sudo apt install g++ cmake libsdl3-dev unzip curl git` |
-| Arch / Manjaro | `sudo pacman -S gcc cmake sdl3 unzip curl git` |
+| Fedora | `sudo dnf install gcc-c++ cmake SDL3-devel glslang unzip curl git` |
+| Ubuntu 25.04+ / Debian 13+ | `sudo apt install g++ cmake libsdl3-dev glslang-tools unzip curl git` |
+| Arch / Manjaro | `sudo pacman -S gcc cmake sdl3 glslang unzip curl git` |
 
 Older distributions may not have SDL3 yet; then it has to be built from <https://github.com/libsdl-org/SDL>.
 
@@ -193,14 +195,45 @@ screen; the result is in `assets/maps/` and built into the program. No original 
 them. To redraw them (needs Python 3 with numpy and Pillow; Natural Earth is downloaded on first
 use): `python3 tools/redraw_maps.py`.
 
+## CRT filter
+The launcher's **CRT filter** tick (or `--crt`, or Ctrl+F9 at any time) shows the picture as on
+an EGA monitor of the time, with scanlines and a phosphor mask. It is
+[DOSBox Staging](https://www.dosbox-staging.org/)'s CRT shader (MIT, in `shaders/`) with its four
+EGA monitor presets, chosen the way DOSBox Staging's `crt-auto` does for an EGA game: by how
+many whole screen rows each of the picture's 350 lines gets.
+
+<img src="docs/screenshots/crt-filter.png" alt="Part of the map with the CRT filter, as on a 1440p screen" width="800">
+
+*Part of the map with the CRT filter, as on a 1440p screen, at 1:1. Scaled down, the scanlines
+and phosphor mask can show moiré patterns or a pink tint; on a screen at full size they blend.*
+
+| Screen | Rows per line | Picture (4:3) | Preset |
+|---|---|---|---|
+| 1080p | 3 | 1400x1050 | `ega-720p` |
+| 1440p | 4 | 1867x1400 | `ega-1080p` |
+| 4K | 6 | 2800x2100 | `ega-1440p` |
+
+So it is meant for fullscreen (F11) on a 1080p screen or larger. With fewer than 3 rows per line,
+as in the usual window, the picture is shown plainly. It needs Vulkan: the window uses SDL's GPU
+renderer on Vulkan, with SDL's usual renderer (and no filter) as the fallback; the launcher says
+when the filter is not available. `$SDL_RENDER_DRIVER` still chooses the renderer, if set.
+
+The shader is DOSBox Staging's `crt-hyllian.glsl`, ported to a Vulkan fragment shader with only
+its declarations changed (see `shaders/README.md`), compiled to SPIR-V with glslang at build time
+and built into the program; the presets and the selection rule are in `src/platform/crt.cpp`.
+To check it without a screen: `CONFLICT_CRT_SHOTS=1` with `--crt`, `--keys` and `--shots` (not
+`--headless`; `SDL_VIDEO_DRIVER=offscreen` works) also writes each screenshot as on 1080p, 1440p
+and 4K screens (`wait_NNN-1080p.bmp` ...).
+
 ## Repository layout
 - `re/` — reverse-engineering notes, symbol map, checksums of the reference files
 - `tools/` — Ghidra headless pipeline (`ghidra_rebuild.sh`), disassembler helper, save decoder,
   release packaging (`package-windows.sh`, `package-linux.sh`), map drawing (`redraw_maps.py`)
+- `shaders/` — the CRT filter's shader (DOSBox Staging, MIT), compiled and embedded at build time
 - `assets/maps/` — the redrawn maps (`.MP`, the original map format), embedded at build time by
   `cmake/embed_maps.cmake`
 - `src/platform/` — SDL3 host, EGA driver model (640x350, front + back buffer in modelled VRAM),
-  file and asset loading, the start-up launcher
+  file and asset loading, the start-up launcher, the CRT filter (`crt.cpp`)
 - `src/game/` — the game: DGROUP model (`dgroup`, `globals`), C runtime replacements (`crt`),
   driver bridge (`sys`), menus and windows (`ui`), start-up and title (`startup`), save/load (`save`),
   the neighbours' AI (`ai`), monthly bookkeeping (`monthly`), the newspaper, Foreign Office
@@ -253,13 +286,14 @@ Get the original game files into `conflict/` (see [How to play on Linux](#how-to
 then run `./run.sh` — or double-click it in a file manager. It builds the game the first time (and
 after source changes) and starts it. Options are passed on, e.g. `./run.sh --original-bugs`. On
 Windows, double-click `conflict.exe`, or run `conflict.exe --original-bugs` from a command prompt.
-The launcher comes first: choose the original or the [redrawn maps](#redrawn-maps), then Enter.
+The launcher comes first: choose the original or the [redrawn maps](#redrawn-maps), tick the
+[CRT filter](#crt-filter) if you like (Space), then Enter.
 
 Keys: arrows / Home / End to choose, Enter to confirm, Shift-B briefing, Shift-S save (at the
-newspaper), Shift-E quit; **F11** toggles fullscreen.
+newspaper), Shift-E quit; **F11** toggles fullscreen, **Ctrl+F9** the CRT filter.
 
 ## Build
-Needs CMake ≥ 3.24, a C++20 compiler and SDL3 (3.4+ for pixel-art scaling).
+Needs CMake ≥ 3.24, a C++20 compiler, SDL3 3.4+ and glslang (`glslangValidator`).
 
     cmake -S . -B build && cmake --build build
     ./build/conflict-viewer --game conflict              # Left/Right: scenes, Esc: quit
@@ -267,6 +301,7 @@ Needs CMake ≥ 3.24, a C++20 compiler and SDL3 (3.4+ for pixel-art scaling).
     ./build/conflict --game conflict                     # the game (bugs fixed); F11: fullscreen
     ./build/conflict --game conflict --original-bugs     # exact 1990 behaviour
     ./build/conflict --game conflict --maps redrawn      # no launcher, redrawn maps
+    ./build/conflict --game conflict --crt               # CRT filter on (Ctrl+F9 switches)
     ./build/conflict --game conflict --headless --keys enter,enter,down,enter --shots out
     #   scripted runs skip the launcher (original maps) unless --launcher is given
     (cd build && ctest)                                   # tests (need the files in conflict/)
@@ -279,9 +314,9 @@ Differential testing against the original needs Unicorn in a local virtualenv:
 
 ### Windows version
 Built on Linux with MinGW-w64 and tested with Wine. Needs the MinGW C++ compiler, SDL3 for MinGW
-and `zip` (Fedora: `sudo dnf install mingw64-gcc-c++ mingw64-SDL3 zip`):
+`zip` and glslang (Fedora: `sudo dnf install mingw64-gcc-c++ mingw64-SDL3 zip glslang`):
 
-    tools/package-windows.sh        # -> dist/conflict-windows.zip (conflict.exe, SDL3.dll, HOW-TO-PLAY.txt)
+    tools/package-windows.sh        # -> dist/conflict-windows.zip (conflict.exe, SDL3.dll, HOW-TO-PLAY.txt, LICENSE-shaders.txt)
 
 The C and C++ runtimes are linked into `conflict.exe`, so `SDL3.dll` is the only DLL it needs.
 Without `--game` the program looks for the game files in a `conflict` folder next to itself.
@@ -290,7 +325,7 @@ Without `--game` the program looks for the game files in a `conflict` folder nex
 Built in an Ubuntu 22.04 container so that it runs on older distributions too (glibc 2.35+);
 needs podman or docker:
 
-    tools/package-linux.sh          # -> dist/conflict-linux-x86_64.tar.gz (conflict-port, libSDL3.so.0, HOW-TO-PLAY.txt)
+    tools/package-linux.sh          # -> dist/conflict-linux-x86_64.tar.gz (conflict-port, libSDL3.so.0, HOW-TO-PLAY.txt, LICENSE-shaders.txt)
 
 SDL3 is built from source in the container and shipped next to the program (found through
 `$ORIGIN`); the C++ runtime is linked in (`-DCONFLICT_PORTABLE=ON`). The program is called

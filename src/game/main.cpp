@@ -1,5 +1,5 @@
 // CONFLICT: Middle East Political Simulator — Linux/Windows port. Entry point (1000:b681 main).
-//   conflict [--game DIR] [--scale N] [--original-bugs] [--maps original|redrawn]
+//   conflict [--game DIR] [--scale N] [--original-bugs] [--maps original|redrawn] [--crt]
 //            [--keys LIST [--shots DIR] [--headless]]
 // Before the game a launcher offers the original or the redrawn maps (default original);
 // --maps skips it, and so do scripted runs (--keys) unless --launcher is given.
@@ -138,6 +138,7 @@ int main(int argc, char** argv) {
     bool headless = false;
     std::optional<MapStyle> maps;
     bool force_launcher = false;
+    bool crt_filter = false;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--game") && i + 1 < argc) game = dos::utf8_path(argv[++i]), game_given = true;
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scale = std::atoi(argv[++i]);
@@ -148,9 +149,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--maps") && i + 1 < argc && !std::strcmp(argv[i + 1], "original")) maps = MapStyle::Original, ++i;
         else if (!std::strcmp(argv[i], "--maps") && i + 1 < argc && !std::strcmp(argv[i + 1], "redrawn")) maps = MapStyle::Redrawn, ++i;
         else if (!std::strcmp(argv[i], "--launcher")) force_launcher = true;
+        else if (!std::strcmp(argv[i], "--crt")) crt_filter = true;
         else {
             return fail("usage: conflict [--game DIR] [--scale N] [--original-bugs] [--maps original|redrawn]\n"
-                        "                [--keys LIST [--shots DIR] [--headless]]",
+                        "                [--crt] [--keys LIST [--shots DIR] [--headless]]",
                         headless, 2);
         }
     }
@@ -184,6 +186,7 @@ int main(int argc, char** argv) {
         }
     }
     if (headless ? !host.open_headless() : !host.open("CONFLICT", scale)) return 1;
+    host.set_crt(crt_filter);
     try {
         if (!maps && (keys.empty() || force_launcher)) {
             maps = run_launcher(host, screen, assets);
