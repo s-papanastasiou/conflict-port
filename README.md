@@ -108,7 +108,7 @@ Nothing needs to be installed or built.
 **1. Download the game:** on this project's
 [Releases page](https://github.com/s-papanastasiou/conflict-port/releases/latest) download
 `conflict-windows.zip`. Right-click it → **Extract All…**. This gives a folder `conflict-port`
-with `conflict.exe`, `SDL3.dll` and `HOW-TO-PLAY.txt`.
+with `conflict.exe`, `SDL3.dll`, `HOW-TO-PLAY.txt` and `LICENSE-shaders.txt`.
 
 **2. Get the original game files:** download
 <https://archive.org/download/conflict_201509/conflict.zip> from the Internet Archive and extract
@@ -119,6 +119,7 @@ next to `conflict.exe`. (If there is also a `__MACOSX` folder, ignore it.) It mu
     ├── conflict.exe
     ├── SDL3.dll
     ├── HOW-TO-PLAY.txt
+    ├── LICENSE-shaders.txt
     └── conflict\
         ├── Conflict.exe
         ├── ISRAEL.MP
